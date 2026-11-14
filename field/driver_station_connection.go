@@ -160,7 +160,7 @@ func (arena *Arena) listenForDsUdpPackets() {
 		var dsConn *DriverStationConnection
 		for _, allianceStation := range arena.AllianceStations {
 			if allianceStation.Team != nil && allianceStation.Team.Id == teamId {
-				dsConn = allianceStation.DsConn
+				dsConn = allianceStation.DsConn()
 				break
 			}
 		}
@@ -244,6 +244,13 @@ func (dsConn *DriverStationConnection) clearWrongStationMoveTo(arena *Arena) {
 	}
 }
 
+// hasNoActiveLocalDs reports whether the station has no driver station of its own: none at all, or only one
+// that belongs at another station. It loads the connection once, since it can change between reads.
+func hasNoActiveLocalDs(allianceStation *AllianceStation) bool {
+	dsConn := allianceStation.DsConn()
+	return dsConn == nil || dsConn.WrongStation != ""
+}
+
 // resolveMismatchStation determines which physical alliance station an unscheduled DS is connected to.
 func (arena *Arena) resolveMismatchStation(remoteAddr net.Addr) string {
 	if stationTeamId, _, ok := driverStationTeamIdFromRemoteAddr(remoteAddr); ok {
@@ -253,8 +260,7 @@ func (arena *Arena) resolveMismatchStation(remoteAddr net.Addr) string {
 	}
 	candidateStation := ""
 	for station, allianceStation := range arena.AllianceStations {
-		hasActiveLocalDs := allianceStation.DsConn != nil && allianceStation.DsConn.WrongStation == ""
-		if allianceStation.Ethernet && !hasActiveLocalDs && allianceStation.MoveToStation == "" {
+		if allianceStation.Ethernet && hasNoActiveLocalDs(allianceStation) && allianceStation.MoveToStation == "" {
 			if candidateStation != "" {
 				return ""
 			}
@@ -581,13 +587,12 @@ func (arena *Arena) serveDriverStations(listener net.Listener) {
 			continue
 		}
 		allianceStation := arena.AllianceStations[assignedStation]
-		if previousDsConn := allianceStation.DsConn; previousDsConn != nil {
+		if previousDsConn := allianceStation.DsConn(); previousDsConn != nil {
 			previousDsConn.clearWrongStationMoveTo(arena)
 			dsConn.copyDsReportedStatus(previousDsConn)
-			previousDsConn.close()
 		}
-		allianceStation.DsConn = dsConn
 
+		// Finish setting up the connection before publishing it, since other goroutines read it from then on.
 		if wrongAssignedStation != "" {
 			dsConn.WrongStation = wrongAssignedStation
 			if wrongStation := arena.AllianceStations[wrongAssignedStation]; wrongStation != nil {
@@ -597,6 +602,9 @@ func (arena *Arena) serveDriverStations(listener net.Listener) {
 		} else {
 			allianceStation.TeamMismatch = false
 			allianceStation.MoveToStation = ""
+		}
+		if previousDsConn := allianceStation.dsConn.Swap(dsConn); previousDsConn != nil {
+			previousDsConn.close()
 		}
 
 		// Spin up a goroutine to handle further TCP communication with this driver station.
@@ -638,9 +646,8 @@ func (dsConn *DriverStationConnection) handleTcpConnection(arena *Arena) {
 		if err != nil {
 			log.Printf("Error reading from connection for Team %d: %v", dsConn.TeamId, err)
 			dsConn.close()
-			if arena.AllianceStations[dsConn.AllianceStation].DsConn == dsConn {
-				arena.AllianceStations[dsConn.AllianceStation].DsConn = nil
-			}
+			// Clear the station only if it still holds this connection, not a newer one that replaced it.
+			arena.AllianceStations[dsConn.AllianceStation].dsConn.CompareAndSwap(dsConn, nil)
 			dsConn.clearWrongStationMoveTo(arena)
 			break
 		}
@@ -693,7 +700,7 @@ func (arena *Arena) handleInvalidTcpConnection(
 	var trackedStation *AllianceStation
 	if mismatchStation != "" {
 		if allianceStation := arena.AllianceStations[mismatchStation]; allianceStation != nil &&
-			(allianceStation.DsConn == nil || allianceStation.DsConn.WrongStation != "") {
+			hasNoActiveLocalDs(allianceStation) {
 			trackedStation = allianceStation
 			trackedStation.TeamMismatch = true
 			trackedStation.MoveToStation = ""
