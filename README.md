@@ -991,9 +991,10 @@ npm install
 git config core.hooksPath .githooks
 ```
 
-That last line enables [.githooks/pre-push](.githooks/pre-push), which runs both test
-suites and refuses the push if either fails. Git stores `core.hooksPath` per clone, so
-every clone needs it once.
+That last line enables [.githooks/pre-push](.githooks/pre-push), which checks that every Go
+file is gofmt-formatted, runs both test suites, and refuses the push if any of them fails.
+The format check is the same one CI runs, so a push the hook accepts will not fail CI on
+formatting. Git stores `core.hooksPath` per clone, so every clone needs it once.
 
 **Run Go tests**
 

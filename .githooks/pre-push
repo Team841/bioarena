@@ -1,7 +1,10 @@
 #!/bin/sh
-# Blocks a push whose tests do not pass.
+# Blocks a push that is not gofmt-formatted or whose tests do not pass.
 #
-# Both suites matter: the Go tests cannot reach client-side behaviour, and Jest cannot
+# The format check mirrors CI's `go fmt ./...` step, but read-only: it lists files rather
+# than rewriting them, so nothing in the working tree changes behind your back.
+#
+# Both test suites matter: the Go tests cannot reach client-side behaviour, and Jest cannot
 # reach the arena. A change that breaks either one is a change that breaks the field.
 #
 # Enable in a fresh clone with:
@@ -18,6 +21,13 @@ fail() {
 	echo "pre-push: push aborted." >&2
 	exit 1
 }
+
+echo "pre-push: gofmt -l"
+unformatted=$(git ls-files -z '*.go' | xargs -0 -r gofmt -l) || fail "gofmt failed; see the errors above."
+if [ -n "$unformatted" ]; then
+	echo "$unformatted" >&2
+	fail "These files are not gofmt-formatted. Run gofmt -w on them and commit the result."
+fi
 
 echo "pre-push: go test ./..."
 if ! go test ./...; then
@@ -37,4 +47,4 @@ if ! npm run test:js --silent; then
 	fail "JavaScript tests failed."
 fi
 
-echo "pre-push: all tests passed."
+echo "pre-push: formatting and all tests passed."
