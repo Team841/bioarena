@@ -205,6 +205,69 @@ const getTeamNumber = function (station) {
   return val ? parseInt(val) : 0;
 };
 
+// "B2" -> "BLUE 2", for the station alerts.
+const stationLabel = function (station) {
+  if (!station || station.length < 2) return station || "";
+  return (station[0] === "R" ? "RED " : "BLUE ") + station.slice(1);
+};
+
+// The driver station alerts for a station, or null when there is none. These outrank the
+// link state: in each case something is connected, so the link badge alone reads as fine.
+//
+//   - TeamMismatch: a laptop for a team that is not in this match is plugged in here.
+//   - MoveToStation: the laptop plugged in here belongs at that other station.
+//   - DsConn.WrongStation: this station's own team is connected, but from that other
+//     station's port. Without this the station shows green while its laptop is elsewhere.
+//
+// All three block the match from starting. Hidden while the station is bypassed or stopped,
+// as upstream does, since nobody needs to act on them then.
+const stationAlert = function (st) {
+  if (st.Bypass || st.EStop || st.AStop) return null;
+  if (st.TeamMismatch) {
+    return {
+      text: "WRONG TEAM",
+      title: "A driver station for a team not in this match is plugged into this station",
+    };
+  }
+  if (st.MoveToStation) {
+    return {
+      text: "\u2192 " + stationLabel(st.MoveToStation),
+      title: "The driver station plugged in here belongs at " + stationLabel(st.MoveToStation),
+    };
+  }
+  if (st.DsConn && st.DsConn.WrongStation) {
+    return {
+      text: "IN " + stationLabel(st.DsConn.WrongStation),
+      title: "This team's driver station is plugged into " + stationLabel(st.DsConn.WrongStation),
+    };
+  }
+  return null;
+};
+
+// showStartBlockers draws one banner per reason the match cannot start, under the controls,
+// and hides the strip when there are none. A station's banner leads with the station.
+const showStartBlockers = function (blockers) {
+  const strip = document.getElementById("startBlockers");
+  if (!strip) return;
+  strip.replaceChildren();
+  for (const blocker of blockers) {
+    const banner = document.createElement("div");
+    banner.className = "mp-blocker";
+    if (blocker.Station) {
+      const station = document.createElement("span");
+      station.className = "mp-blocker-station";
+      station.dataset.alliance = blocker.Station[0] === "B" ? "blue" : "red";
+      station.textContent = blocker.Station;
+      banner.appendChild(station);
+    }
+    const reason = document.createElement("span");
+    reason.textContent = blocker.Reason;
+    banner.appendChild(reason);
+    strip.appendChild(banner);
+  }
+  strip.hidden = strip.childElementCount === 0;
+};
+
 // --- WebSocket message handlers ---
 
 const handleArenaStatus = function (data) {
@@ -223,7 +286,12 @@ const handleArenaStatus = function (data) {
     // all: with no team there is no subnet, so a laptop gets no address and never connects.
     // The switch reports the cable regardless of any of that.
     const registered = Boolean(st.Team && st.Team.Id);
-    if (st.DsConn && st.DsConn.DsLinked) {
+    const alert = stationAlert(st);
+    if (alert) {
+      dsEl.textContent = alert.text;
+      dsEl.dataset.ok = "false";
+      dsEl.title = alert.title;
+    } else if (st.DsConn && st.DsConn.DsLinked) {
       const v = st.DsConn.BatteryVoltage.toFixed(1) + "V";
       dsEl.textContent = v;
       dsEl.dataset.ok = st.DsConn.RobotLinked ? "true" : "mid";
@@ -348,6 +416,11 @@ const handleArenaStatus = function (data) {
   // Reset Field is available whenever a match is not running, which is the same window the
   // server accepts it in. Offering it mid-match would only produce a rejection.
   const btnResetField = document.getElementById("btnResetField");
+
+  // Why Start is disabled. Only before a match: once one is running the reason is just that,
+  // and the button being disabled says so.
+  const preMatch = matchStates[data.MatchState] === "PRE_MATCH";
+  showStartBlockers(preMatch && !data.CanStartMatch ? data.StartBlockers || [] : []);
 
   switch (matchStates[data.MatchState]) {
     case "PRE_MATCH":

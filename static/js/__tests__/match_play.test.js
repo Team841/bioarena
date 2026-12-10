@@ -56,6 +56,7 @@ function buildDom() {
     <span id="periodText"></span>
     <span id="timerText"></span>
     <button id="btnStart" disabled></button>
+    <div id="startBlockers" hidden></div>
     <button id="btnAbort" disabled></button>
     <button id="btnClear" disabled></button>
     <button id="btnBypassEmpty"></button>
@@ -167,6 +168,58 @@ describe("handleArenaStatus — Start button", () => {
 
 // ---- Abort button -----------------------------------------------------------
 
+describe("handleArenaStatus — start blocker banners", () => {
+  const strip = () => document.getElementById("startBlockers");
+  const banners = () => Array.from(strip().children);
+  const withBlockers = (state, canStart, blockers) => {
+    const status = makeStatus(state, canStart);
+    status.StartBlockers = blockers;
+    return status;
+  };
+
+  test("one banner per station, led by the station in its alliance colour", () => {
+    handleArenaStatus(
+      withBlockers(0, false, [
+        { Station: "R1", Reason: "No robot" },
+        { Station: "B2", Reason: "Driver station is plugged into R1" },
+      ])
+    );
+    expect(strip().hidden).toBe(false);
+    expect(banners()).toHaveLength(2);
+    const station = banners()[1].querySelector(".mp-blocker-station");
+    expect(station.textContent).toBe("B2");
+    expect(station.dataset.alliance).toBe("blue");
+    expect(banners()[1].textContent).toBe("B2Driver station is plugged into R1");
+    expect(banners()[0].querySelector(".mp-blocker-station").dataset.alliance).toBe("red");
+  });
+
+  test("a field-wide reason has no station", () => {
+    handleArenaStatus(withBlockers(0, false, [{ Station: "", Reason: "Field emergency stop is active" }]));
+    expect(banners()).toHaveLength(1);
+    expect(banners()[0].querySelector(".mp-blocker-station")).toBeNull();
+    expect(banners()[0].textContent).toBe("Field emergency stop is active");
+  });
+
+  test("hidden once the match can start", () => {
+    handleArenaStatus(withBlockers(0, false, [{ Station: "R1", Reason: "No robot" }]));
+    handleArenaStatus(withBlockers(0, true, []));
+    expect(strip().hidden).toBe(true);
+    expect(banners()).toHaveLength(0);
+  });
+
+  test("hidden while a match is running", () => {
+    handleArenaStatus(
+      withBlockers(3, false, [{ Station: "", Reason: "There is a match still in progress or with results pending" }])
+    );
+    expect(strip().hidden).toBe(true);
+  });
+
+  test("hidden when the server sends no list", () => {
+    handleArenaStatus(makeStatus(0, false));
+    expect(strip().hidden).toBe(true);
+  });
+});
+
 describe("handleArenaStatus — Abort button", () => {
   test("disabled in PRE_MATCH", () => {
     handleArenaStatus(makeStatus(0, true));
@@ -275,6 +328,54 @@ describe("handleArenaStatus — DS connection badge", () => {
       })
     );
     expect(document.getElementById("ds-R2").textContent).toBe("12.3V");
+  });
+});
+
+describe("handleArenaStatus — driver station alerts", () => {
+  const station = (extra) =>
+    Object.assign({ DsConn: null, EStop: false, AStop: false, Bypass: false, Team: { Id: 2073 } }, extra);
+  const linkedDs = (extra) => Object.assign({ DsLinked: true, RobotLinked: true, BatteryVoltage: 12.3 }, extra);
+  const badge = (s) => document.getElementById("ds-" + s);
+
+  test("names a team not in the match", () => {
+    handleArenaStatus(makeStatus(0, false, { R1: station({ TeamMismatch: true }) }));
+    expect(badge("R1").textContent).toBe("WRONG TEAM");
+    expect(badge("R1").dataset.ok).toBe("false");
+  });
+
+  test("says where a laptop in the wrong station belongs", () => {
+    handleArenaStatus(makeStatus(0, false, { R1: station({ MoveToStation: "B2" }) }));
+    expect(badge("R1").textContent).toBe("\u2192 BLUE 2");
+    expect(badge("R1").dataset.ok).toBe("false");
+  });
+
+  test("does not show a connected team as ready when its laptop is in another station", () => {
+    handleArenaStatus(
+      makeStatus(0, false, { B2: station({ DsConn: linkedDs({ WrongStation: "R1" }) }) })
+    );
+    expect(badge("B2").textContent).toBe("IN RED 1");
+    expect(badge("B2").dataset.ok).toBe("false");
+  });
+
+  test("hidden while the station is bypassed or stopped", () => {
+    handleArenaStatus(
+      makeStatus(0, false, {
+        R1: station({ TeamMismatch: true, Bypass: true }),
+        R2: station({ TeamMismatch: true, EStop: true }),
+        R3: station({ MoveToStation: "B1", AStop: true }),
+      })
+    );
+    for (const s of ["R1", "R2", "R3"]) {
+      expect(badge(s).textContent).toBe("No DS");
+    }
+  });
+
+  test("returns to the link state once the alert clears", () => {
+    handleArenaStatus(makeStatus(0, false, { R2: station({ DsConn: linkedDs({ WrongStation: "B1" }) }) }));
+    expect(badge("R2").textContent).toBe("IN BLUE 1");
+    handleArenaStatus(makeStatus(0, false, { R2: station({ DsConn: linkedDs({ WrongStation: "" }) }) }));
+    expect(badge("R2").textContent).toBe("12.3V");
+    expect(badge("R2").title).toBe("");
   });
 });
 

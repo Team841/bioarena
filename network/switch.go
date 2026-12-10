@@ -114,6 +114,9 @@ type Switch struct {
 
 var ServerIpAddress = "10.0.100.5" // The DS will try to connect to this address only.
 
+// DevMode allows driver station listeners to bind to all local IP addresses.
+var DevMode = false
+
 // SwitchConfig collects the switch settings. A struct rather than positional arguments
 // because they are all strings, and a transposed pair would misconfigure a field without
 // failing.

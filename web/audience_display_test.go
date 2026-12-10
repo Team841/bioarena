@@ -34,6 +34,7 @@ func TestAudienceDisplayRendersBothScreens(t *testing.T) {
 	} {
 		assert.Contains(t, body, id, "the match screen is missing %s", id)
 	}
+	assert.Contains(t, body, "stationAlerts", "the driver station alert strip is missing")
 	assert.Contains(t, body, "/static/js/audience_display.js")
 	assert.Contains(t, body, "/static/css/audience_display.css")
 }
@@ -54,4 +55,5 @@ func TestAudienceDisplayWebsocketSendsTheCurrentState(t *testing.T) {
 	readWebsocketType(t, ws, "matchLoad")
 	readWebsocketType(t, ws, "matchTime")
 	readWebsocketType(t, ws, "hubScore")
+	readWebsocketType(t, ws, "stationAlerts")
 }

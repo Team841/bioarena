@@ -576,6 +576,42 @@ input[data-changed="true"], select[data-changed="true"] {
   font-size: 14px;
   font-weight: bold;
 }
+/* Why Start is disabled: one banner per reason, under the controls. A station's banner
+   leads with the station, in its alliance colour, so it can be matched to its card above
+   at a glance. Amber like the offline banner: nothing is broken, the field is waiting. */
+.mp-blockers {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mp-blockers[hidden] {
+  display: none;
+}
+.mp-blocker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #fbbf24;
+  color: #1a1a1a;
+  font-weight: bold;
+  font-size: clamp(12px, 1.6vw, 15px);
+}
+.mp-blocker-station {
+  flex: none;
+  min-width: 2.6em;
+  padding: 2px 6px;
+  border-radius: 4px;
+  text-align: center;
+  color: #fff;
+}
+.mp-blocker-station[data-alliance="red"] {
+  background: #b91c1c;
+}
+.mp-blocker-station[data-alliance="blue"] {
+  background: #1d4ed8;
+}
 
 /* Status bar */
 .mp-status {

@@ -156,6 +156,11 @@ Simplified match play UI for 10th Street practice field controller.
         <span class="badge badge-status" id="bluePanelStatus" data-status="">BLUE PANEL</span>
       </span>
     </div>
+
+    {{/* Why Start is disabled, one banner per reason, before a match only. Banners rather
+         than a tooltip because the panel is run from a touchscreen, which has no hover.
+         Last on the page, so the rows above never move as banners come and go. */}}
+    <div class="mp-blockers mt-2" id="startBlockers" hidden></div>
   </div>
 </div>
 

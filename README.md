@@ -259,6 +259,14 @@ The Pi must have `10.0.100.5` on the interface connected to the switch. The syst
 ExecStartPre=/sbin/ip addr add 10.0.100.5/24 dev eth0
 ```
 
+The driver station listeners bind to that address, as upstream's do, so bioarena exits at
+startup if the address is missing; the service restarts it. On a development machine, which
+has no such address, run with `-dev` to listen on all addresses instead:
+
+```bash
+go build && ./bioarena -dev
+```
+
 For a permanent static IP that survives reboots without the service, the method depends on
 the OS release.
 

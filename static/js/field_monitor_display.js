@@ -72,6 +72,19 @@ const handleArenaStatus = function (data) {
       teamIdElement.text("");
     }
 
+    // The driver station alerts: a team not in this match plugged in here, or a team in this match plugged into
+    // the wrong station. Upstream's, shown in the team number box since this monitor has no separate alert line.
+    // Hidden while the station is bypassed or stopped, as upstream does, since nobody needs to act on them then.
+    const canShowStationAlert = !stationStatus.Bypass && !stationStatus.EStop && !stationStatus.AStop;
+    if (canShowStationAlert && stationStatus.TeamMismatch) {
+      teamIdElement.text("TEAM MISMATCH");
+      teamIdElement.attr("data-status", "wrong-station");
+    } else if (canShowStationAlert && stationStatus.MoveToStation && stationStatus.MoveToStation.length >= 2) {
+      const color = stationStatus.MoveToStation[0] === "R" ? "RED " : "BLUE ";
+      teamIdElement.text("MOVE TO " + color + stationStatus.MoveToStation[1]);
+      teamIdElement.attr("data-status", "wrong-station");
+    }
+
     // Format the Ethernet status box.
     teamEthernetElement.attr("data-status-ok", stationStatus.Ethernet ? "true" : "");
     if (stationStatus.DsConn && stationStatus.DsConn.DsRobotTripTimeMs > 0) {

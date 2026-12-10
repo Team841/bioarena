@@ -63,5 +63,8 @@ func (web *Web) audienceDisplayWebsocketHandler(w http.ResponseWriter, r *http.R
 		web.arena.MatchLoadNotifier,
 		web.arena.MatchTimeNotifier,
 		web.arena.HubScoreNotifier,
+		// Not ArenaStatusNotifier, which carries every team's WPA key and this display is
+		// unauthenticated. This carries the driver station alerts and nothing else.
+		web.arena.StationAlertsNotifier,
 	)
 }

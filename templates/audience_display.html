@@ -24,6 +24,11 @@ while one is running, the logo between.
          match -- so the screen has to say that it has stopped being told. -->
     <div class="ad-offline" id="offlineBanner" hidden>NO CONNECTION TO THE FIELD</div>
 
+    <!-- The driver station alerts: a laptop in the wrong station, or for a team not in this
+         match. Upstream puts these on the signs at each station; bioarena has none, and this
+         screen is the one the drivers can see. One line per alert. -->
+    <div class="ad-alerts" id="stationAlerts" hidden></div>
+
     {{/* Between matches. The site splash is a finished screen -- the game, the teams
          sharing the field, and the venue line -- so it is given the whole display rather
          than being treated as a logo with captions stacked under it. The event name that

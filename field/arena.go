@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"log"
 	"math/rand"
+	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,6 +28,7 @@ const (
 	arenaLoopWarningMs       = 5
 	dsPacketPeriodMs         = 500
 	dsPacketWarningMs        = 550
+	teamLogPeriodMs          = 500
 	periodicTaskPeriodSec    = 30
 	matchEndScoreDwellSec    = 3
 	preLoadNextMatchDelaySec = 5
@@ -68,6 +71,10 @@ type Arena struct {
 	GameData         string
 	AllianceStations map[string]*AllianceStation
 
+	// DriverStationUdpSocket is the one socket that both receives driver station status packets
+	// and sends their control packets, as upstream does. Nil until Run opens it.
+	DriverStationUdpSocket *net.UDPConn
+
 	// The Hubs, holding the FUEL counted into each this match, per shift. Upstream keeps
 	// these on its realtime scores, which bioarena has no equivalent of. They are fed by
 	// updateHubCounts and zeroed when a match is loaded or started.
@@ -77,8 +84,9 @@ type Arena struct {
 	// hubCounter is the webcam FUEL counter's receiver, or nil when no counter address is
 	// configured. It is also wrapped into arena.Plc, which is how the scoring reads it;
 	// this field is what the match panel and the match-context publisher use.
-	hubCounter   *hardware.HubCounterReceiver
-	lastHubScore hubScoreSnapshot // what the panel last saw; see notifyHubScoreIfChanged
+	hubCounter    *hardware.HubCounterReceiver
+	lastHubScore  hubScoreSnapshot               // what the panel last saw; see notifyHubScoreIfChanged
+	stationAlerts atomic.Pointer[[]StationAlert] // last published; see notifyStationAlertsIfChanged
 	ArenaNotifiers
 	MatchState
 	lastMatchState       MatchState
@@ -88,6 +96,7 @@ type Arena struct {
 	postMatchStartTime   time.Time
 	LastMatchTimeSec     float64
 	lastDsPacketTime     time.Time
+	lastTeamLogTime      time.Time
 	lastPeriodicTaskTime time.Time
 	EventStatus          EventStatus
 	MuteMatchSounds      bool
@@ -119,14 +128,15 @@ type AllianceStation struct {
 	// dsConn is written by the driver station network goroutines, which do not hold Arena.mu,
 	// and read by the arena loop and web handlers, so it is only accessed atomically through
 	// DsConn and setDsConn.
-	dsConn     atomic.Pointer[DriverStationConnection]
-	Ethernet   bool
-	AStop      atomic.Bool
-	EStop      atomic.Bool
-	Bypass     atomic.Bool
-	Team       *model.Team
-	WifiStatus network.TeamWifiStatus
-	aStopReset bool
+	dsConn       atomic.Pointer[DriverStationConnection]
+	TeamMatchLog *TeamMatchLog
+	Ethernet     bool
+	AStop        atomic.Bool
+	EStop        atomic.Bool
+	Bypass       atomic.Bool
+	Team         *model.Team
+	WifiStatus   network.TeamWifiStatus
+	aStopReset   bool
 	// PortLinked is whether this station's driver station port has link, as last reported
 	// by the switch. Only meaningful when Arena.stationLinksKnown is set.
 	PortLinked atomic.Bool
@@ -134,6 +144,14 @@ type AllianceStation struct {
 	// e-stop, or FaultNone. It tracks the live wiring condition rather than
 	// latching: once the wiring is repaired the panel stops reporting it.
 	EStopFault atomic.Uint32
+
+	// TeamMismatch is set while a driver station for a team not in this match is plugged into
+	// this station, and MoveToStation names the station where the team whose driver station is
+	// plugged in here belongs. Both are upstream's, set by the driver station listener; see
+	// handleInvalidTcpConnection and serveDriverStations.
+	TeamMismatch         bool
+	MoveToStation        string
+	lastTeamMismatchTime time.Time
 }
 
 // DsConn returns the station's current driver station connection, or nil if there is none. Callers that
@@ -146,6 +164,62 @@ func (allianceStation *AllianceStation) DsConn() *DriverStationConnection {
 // setDsConn replaces the station's driver station connection.
 func (allianceStation *AllianceStation) setDsConn(dsConn *DriverStationConnection) {
 	allianceStation.dsConn.Store(dsConn)
+}
+
+// startTeamMatchLog opens a fresh persisted log for the station's assigned team at match start.
+func (allianceStation *AllianceStation) startTeamMatchLog(match *model.Match) error {
+	if allianceStation.TeamMatchLog != nil {
+		// A previous log can exist after an aborted start or replay; close it before replacing the handle.
+		allianceStation.TeamMatchLog.Close()
+		allianceStation.TeamMatchLog = nil
+	}
+	if allianceStation.Team == nil {
+		return nil
+	}
+
+	teamMatchLog, err := NewTeamMatchLog(allianceStation.Team.Id, match, &allianceStation.WifiStatus)
+	if err != nil {
+		return err
+	}
+	allianceStation.TeamMatchLog = teamMatchLog
+	return nil
+}
+
+// closeTeamMatchLog closes and clears the station's current persisted log handle.
+func (allianceStation *AllianceStation) closeTeamMatchLog() {
+	if allianceStation.TeamMatchLog != nil {
+		allianceStation.TeamMatchLog.Close()
+		allianceStation.TeamMatchLog = nil
+	}
+}
+
+// closeTeamMatchLogs closes all station-owned match logs when match ownership is ending.
+func (arena *Arena) closeTeamMatchLogs() {
+	for _, allianceStation := range arena.AllianceStations {
+		allianceStation.closeTeamMatchLog()
+	}
+}
+
+// logTeamSnapshots records one row per station-owned team log at the configured cadence while a match is
+// active. Logs are owned by stations, not driver station connections, so a station whose driver station has
+// dropped still gets rows recording the outage.
+func (arena *Arena) logTeamSnapshots() {
+	matchTimeSec := arena.MatchTimeSec()
+	if matchTimeSec <= 0 {
+		return
+	}
+
+	msSinceLastTeamLog := int(time.Since(arena.lastTeamLogTime).Seconds() * 1000)
+	if arena.lastTeamLogTime.After(time.Time{}) && msSinceLastTeamLog < teamLogPeriodMs {
+		return
+	}
+
+	for stationId, allianceStation := range arena.AllianceStations {
+		if allianceStation.TeamMatchLog != nil {
+			allianceStation.TeamMatchLog.LogStationSnapshot(matchTimeSec, allianceStation, stationId)
+		}
+	}
+	arena.lastTeamLogTime = time.Now()
 }
 
 // allStationNames is every alliance station, for field-wide stops.
@@ -463,14 +537,16 @@ func (arena *Arena) StartMatch() error {
 		}
 		arena.updateCycleTime(arena.CurrentMatch.StartedAt)
 
-		// Save the missed packet count to subtract it from the running count.
 		for _, allianceStation := range arena.AllianceStations {
-			dsConn := allianceStation.DsConn()
-			if dsConn != nil {
-				err = dsConn.signalMatchStart(arena.CurrentMatch, &allianceStation.WifiStatus)
+			if allianceStation.Team != nil {
+				err = allianceStation.startTeamMatchLog(arena.CurrentMatch)
 				if err != nil {
 					log.Println(err)
 				}
+			}
+			dsConn := allianceStation.DsConn()
+			if dsConn != nil {
+				dsConn.MissedPacketCount = 0
 			}
 
 			// Save the teams that have successfully connected to the field.
@@ -517,6 +593,7 @@ func (arena *Arena) ResetMatch() error {
 		return fmt.Errorf("cannot reset match while it is in progress")
 	}
 	arena.MatchState = PreMatch
+	arena.closeTeamMatchLogs()
 	arena.matchAborted = false
 	arena.GameData = ""
 	arena.AllianceStations["R1"].Bypass.Store(false)
@@ -569,6 +646,8 @@ func (arena *Arena) ResetField() error {
 		as.EStop.Store(false)
 		as.AStop.Store(false)
 		as.EStopFault.Store(0)
+		as.TeamMismatch = false
+		as.MoveToStation = ""
 	}
 
 	if err := arena.ResetMatch(); err != nil {
@@ -878,6 +957,12 @@ func (arena *Arena) Update() {
 	// Handle field sensors/lights/actuators.
 	arena.handlePlcInputOutput()
 
+	// Log after PLC input so each sample includes the latest physical DS Ethernet state.
+	arena.logTeamSnapshots()
+
+	// After PLC input too, since it clears the alerts on stations whose cable is unplugged.
+	arena.notifyStationAlertsIfChanged()
+
 	arena.LastMatchTimeSec = matchTimeSec
 	arena.lastMatchState = arena.MatchState
 }
@@ -885,6 +970,7 @@ func (arena *Arena) Update() {
 // Loops indefinitely to track and update the arena components.
 func (arena *Arena) Run() {
 	// Start other loops in goroutines.
+	arena.initializeUdpListener()
 	go arena.listenForDriverStations()
 	go arena.listenForDsUdpPackets()
 	go arena.accessPoint.Run()
@@ -958,6 +1044,8 @@ func (arena *Arena) assignTeam(teamId int, station string) error {
 
 	// Force the A-stop to be reset by the new team if it is already pressed (if the PLC is enabled).
 	arena.AllianceStations[station].aStopReset = !arena.Plc.IsEnabled()
+	arena.AllianceStations[station].TeamMismatch = false
+	arena.AllianceStations[station].MoveToStation = ""
 
 	// Do nothing if the station is already assigned to the requested team.
 	dsConn := arena.AllianceStations[station].DsConn()
@@ -965,11 +1053,13 @@ func (arena *Arena) assignTeam(teamId int, station string) error {
 		return nil
 	}
 	if dsConn != nil {
+		dsConn.clearWrongStationMoveTo(arena)
 		dsConn.close()
 		arena.AllianceStations[station].Team = nil
 		// Only clear the connection that was closed; the driver station listener may have replaced it.
 		arena.AllianceStations[station].dsConn.CompareAndSwap(dsConn, nil)
 	}
+	arena.AllianceStations[station].closeTeamMatchLog()
 
 	// Leave the station empty if the team number is zero.
 	if teamId == 0 {
@@ -1208,25 +1298,81 @@ func (arena *Arena) checkCanStartMatch() error {
 }
 
 func (arena *Arena) checkAllianceStationsReady(stations ...string) error {
+	// Stops and wiring faults first, since clearing one is a decision someone has to make,
+	// and no amount of plugging robots in will start the match while one is latched.
 	for _, station := range stations {
 		allianceStation := arena.AllianceStations[station]
 		if fault := hardware.FaultKind(allianceStation.EStopFault.Load()); fault != hardware.FaultNone {
 			return fmt.Errorf("cannot start match while station %s reports an e-stop wiring fault: %s", station, fault)
 		}
 		if allianceStation.EStop.Load() {
-			return fmt.Errorf("cannot start match while an emergency stop is active")
+			return fmt.Errorf("cannot start match while an emergency stop is active at %s", station)
 		}
 		if !allianceStation.aStopReset {
-			return fmt.Errorf("cannot start match if an autonomous stop has not been reset since the previous match")
-		}
-		if !allianceStation.Bypass.Load() {
-			if dsConn := allianceStation.DsConn(); dsConn == nil || !dsConn.RobotLinked {
-				return fmt.Errorf("cannot start match until all robots are connected or bypassed")
-			}
+			return fmt.Errorf(
+				"cannot start match if an autonomous stop has not been reset since the previous match at %s", station,
+			)
 		}
 	}
 
+	// Then every station that is not ready, named with what is missing, rather than only
+	// the first. The reason is shown on the Start button, and an operator walking the field
+	// should be able to fix all of them in one pass.
+	var notReady stationsNotReadyError
+	for _, station := range stations {
+		allianceStation := arena.AllianceStations[station]
+		if allianceStation.Bypass.Load() {
+			continue
+		}
+		if reason := stationNotReadyReason(allianceStation); reason != "" {
+			notReady = append(notReady, StationNotReady{Station: station, Reason: reason})
+		}
+	}
+	if len(notReady) > 0 {
+		return notReady
+	}
+
 	return nil
+}
+
+// StationNotReady is one station holding the match, and what it is missing.
+type StationNotReady struct {
+	Station string
+	Reason  string
+}
+
+// stationsNotReadyError is the readiness check's error when stations are missing robots or driver stations. Typed
+// so Match Play can show one banner per station rather than parse the message.
+type stationsNotReadyError []StationNotReady
+
+func (stations stationsNotReadyError) Error() string {
+	parts := make([]string, len(stations))
+	for i, station := range stations {
+		parts[i] = station.Station + " (" + station.Reason + ")"
+	}
+	return "cannot start match until all robots are connected or bypassed: " + strings.Join(parts, ", ")
+}
+
+// stationNotReadyReason says why a station that is not bypassed would hold the match, or "" if it would not.
+// The driver station alerts come first: in each of them something is connected, so the link state alone would
+// mislead.
+func stationNotReadyReason(allianceStation *AllianceStation) string {
+	dsConn := allianceStation.DsConn()
+	switch {
+	case allianceStation.TeamMismatch:
+		return "driver station for a team not in this match"
+	case allianceStation.MoveToStation != "":
+		return "driver station here belongs at " + allianceStation.MoveToStation
+	case dsConn != nil && dsConn.WrongStation != "":
+		return "driver station is plugged into " + dsConn.WrongStation
+	case dsConn == nil && allianceStation.Team == nil:
+		return "empty"
+	case dsConn == nil:
+		return "no driver station"
+	case !dsConn.RobotLinked:
+		return "no robot"
+	}
+	return ""
 }
 
 func (arena *Arena) sendDsPacket(auto bool, enabled bool) {
@@ -1242,7 +1388,7 @@ func (arena *Arena) sendDsPacket(auto bool, enabled bool) {
 			// latching one held in is, and the driver station keeps the robot disabled for as
 			// long as it sees the bit -- through the whole of teleop.
 			dsConn.AStop = auto && allianceStation.AStop.Load()
-			err := dsConn.update(arena)
+			err := dsConn.update(arena, arena.GameData)
 			if err != nil {
 				log.Printf("Unable to send driver station packet for team %d.", allianceStation.Team.Id)
 			}
@@ -1289,6 +1435,12 @@ func (arena *Arena) handlePlcInputOutput() {
 	arena.AllianceStations["B1"].Ethernet = blueEthernets[0]
 	arena.AllianceStations["B2"].Ethernet = blueEthernets[1]
 	arena.AllianceStations["B3"].Ethernet = blueEthernets[2]
+	for _, allianceStation := range arena.AllianceStations {
+		if !allianceStation.Ethernet {
+			allianceStation.TeamMismatch = false
+			allianceStation.MoveToStation = ""
+		}
+	}
 
 	redAllianceReady := arena.checkAllianceStationsReady("R1", "R2", "R3") == nil
 	blueAllianceReady := arena.checkAllianceStationsReady("B1", "B2", "B3") == nil

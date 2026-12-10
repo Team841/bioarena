@@ -32,6 +32,7 @@ const {
   handleHubScore,
   showScreen,
   setFieldConnected,
+  handleStationAlerts,
 } = require("../audience_display.js");
 
 beforeEach(() => {
@@ -48,6 +49,7 @@ beforeEach(() => {
 
   document.body.innerHTML = `
     <div class="ad-offline" id="offlineBanner" hidden></div>
+    <div class="ad-alerts" id="stationAlerts" hidden></div>
     <div class="ad-screen" id="logoScreen"></div>
     <div class="ad-screen" id="matchScreen" hidden>
       <div id="matchName"></div>
@@ -216,5 +218,50 @@ describe("setFieldConnected", () => {
     setFieldConnected(false);
     expect(document.getElementById("matchScreen").hidden).toBe(false);
     expect(document.getElementById("fuel-red").textContent).toBe("9");
+  });
+});
+
+describe("handleStationAlerts", () => {
+  const strip = () => document.getElementById("stationAlerts");
+  const lines = () => Array.from(strip().children).map((el) => el.textContent);
+
+  test("hidden when there are no alerts", () => {
+    handleStationAlerts({ Alerts: [] });
+    expect(strip().hidden).toBe(true);
+    expect(lines()).toEqual([]);
+  });
+
+  test("tells a team in the wrong station where to go", () => {
+    handleStationAlerts({
+      Alerts: [{ Station: "R1", Kind: "MoveToStation", Target: "B2", TeamId: 1503 }],
+    });
+    expect(strip().hidden).toBe(false);
+    expect(lines()).toEqual(["TEAM 1503: MOVE FROM RED 1 TO BLUE 2"]);
+    expect(strip().children[0].dataset.alliance).toBe("red");
+  });
+
+  test("names the stations when the target has no team", () => {
+    handleStationAlerts({ Alerts: [{ Station: "B1", Kind: "MoveToStation", Target: "R3", TeamId: 0 }] });
+    expect(lines()).toEqual(["BLUE 1: THIS DRIVER STATION BELONGS AT RED 3"]);
+    expect(strip().children[0].dataset.alliance).toBe("blue");
+  });
+
+  test("says when a team is not in the match", () => {
+    handleStationAlerts({ Alerts: [{ Station: "B3", Kind: "TeamMismatch" }] });
+    expect(lines()).toEqual(["BLUE 3: THIS TEAM IS NOT IN THE MATCH"]);
+  });
+
+  test("one line per alert, and cleared when they go", () => {
+    handleStationAlerts({
+      Alerts: [
+        { Station: "R1", Kind: "MoveToStation", Target: "B2", TeamId: 1503 },
+        { Station: "B3", Kind: "TeamMismatch" },
+      ],
+    });
+    expect(lines()).toHaveLength(2);
+
+    handleStationAlerts({ Alerts: [] });
+    expect(strip().hidden).toBe(true);
+    expect(lines()).toEqual([]);
   });
 });

@@ -1416,3 +1416,48 @@ func TestConcurrentOperatorsDoNotDeadlockOrPanic(t *testing.T) {
 		arena.MatchState,
 	)
 }
+
+// Every station holding the match is named with what it is missing, so the operator can fix them all in one pass
+// rather than finding them one at a time.
+func TestArenaCheckCanStartMatchNamesEveryStationNotReady(t *testing.T) {
+	arena := setupTestArena(t)
+	for _, station := range stationOrder {
+		arena.AllianceStations[station].Bypass.Store(true)
+	}
+	setStation := func(station string, team *model.Team, dsConn *DriverStationConnection) {
+		as := arena.AllianceStations[station]
+		as.Bypass.Store(false)
+		as.Team = team
+		as.setDsConn(dsConn)
+	}
+	setStation("R1", nil, nil)
+	setStation("R2", &model.Team{Id: 254}, nil)
+	setStation("R3", &model.Team{Id: 1678}, &DriverStationConnection{TeamId: 1678, DsLinked: true})
+	setStation("B1", &model.Team{Id: 2073}, &DriverStationConnection{TeamId: 2073, RobotLinked: true, WrongStation: "B3"})
+	setStation("B2", &model.Team{Id: 1503}, nil)
+	arena.AllianceStations["B2"].TeamMismatch = true
+	setStation("B3", &model.Team{Id: 971}, nil)
+	arena.AllianceStations["B3"].MoveToStation = "B1"
+
+	err := arena.checkCanStartMatch()
+	if assert.NotNil(t, err) {
+		assert.Equal(
+			t,
+			"cannot start match until all robots are connected or bypassed: R1 (empty), R2 (no driver station), "+
+				"R3 (no robot), B1 (driver station is plugged into B3), B2 (driver station for a team not in this match), "+
+				"B3 (driver station here belongs at B1)",
+			err.Error(),
+		)
+	}
+}
+
+// A latched stop is reported ahead of missing robots, and names its station.
+func TestArenaCheckCanStartMatchNamesTheStoppedStation(t *testing.T) {
+	arena := setupTestArena(t)
+	arena.AllianceStations["B2"].EStop.Store(true)
+
+	err := arena.checkCanStartMatch()
+	if assert.NotNil(t, err) {
+		assert.Equal(t, "cannot start match while an emergency stop is active at B2", err.Error())
+	}
+}

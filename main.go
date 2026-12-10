@@ -10,6 +10,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"flag"
 	"log"
 	"os"
 	"os/signal"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/team841/bioarena/field"
+	"github.com/team841/bioarena/network"
 	"github.com/team841/bioarena/web"
 	"gopkg.in/yaml.v3"
 )
@@ -133,6 +135,12 @@ func isFirstRun(dbPath string) bool {
 
 // Main entry point for the application.
 func main() {
+	// The driver station listeners bind to the field address, 10.0.100.5, which
+	// bioarena.service assigns before starting. A development machine has no such address
+	// and needs -dev to listen on all of them instead.
+	flag.BoolVar(&network.DevMode, "dev", false, "Bind driver station listeners to all IP addresses for development")
+	flag.Parse()
+
 	cfg, err := loadConfig(configPath)
 	if err != nil {
 		log.Fatalln("Error loading config.yaml:", err)

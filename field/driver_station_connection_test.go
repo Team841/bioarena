@@ -6,25 +6,40 @@ package field
 
 import (
 	"fmt"
+	"github.com/stretchr/testify/assert"
+	"github.com/team841/bioarena/model"
+	"github.com/team841/bioarena/network"
 	"net"
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/team841/bioarena/model"
-	"github.com/stretchr/testify/assert"
 )
+
+func TestDriverStationListenAddress(t *testing.T) {
+	oldDevMode := network.DevMode
+	t.Cleanup(
+		func() {
+			network.DevMode = oldDevMode
+		},
+	)
+
+	network.DevMode = false
+	assert.Equal(t, network.ServerIpAddress+":1750", listenAddress(1750))
+
+	network.DevMode = true
+	assert.Equal(t, ":1750", listenAddress(1750))
+}
 
 func TestEncodeControlPacket(t *testing.T) {
 	arena := setupTestArena(t)
 
 	tcpConn := setupFakeTcpConnection(t)
 	defer tcpConn.Close()
-	dsConn, err := newDriverStationConnection(254, "R1", tcpConn, false, false, 0)
+	dsConn, err := newDriverStationConnection(254, "R1", tcpConn, driverStationRoboRioUdpPort, false)
 	assert.Nil(t, err)
 	defer dsConn.close()
 
-	data, _ := dsConn.encodeControlPacket(arena)
+	data := dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(0), data[5])
 	assert.Equal(t, byte(0), data[6])
 	assert.Equal(t, byte(0), data[20])
@@ -32,108 +47,108 @@ func TestEncodeControlPacket(t *testing.T) {
 
 	// Check the different alliance station values.
 	dsConn.AllianceStation = "R2"
-	data, _ = dsConn.encodeControlPacket(arena)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(1), data[5])
 	dsConn.AllianceStation = "R3"
-	data, _ = dsConn.encodeControlPacket(arena)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(2), data[5])
 	dsConn.AllianceStation = "B1"
-	data, _ = dsConn.encodeControlPacket(arena)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(3), data[5])
 	dsConn.AllianceStation = "B2"
-	data, _ = dsConn.encodeControlPacket(arena)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(4), data[5])
 	dsConn.AllianceStation = "B3"
-	data, _ = dsConn.encodeControlPacket(arena)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(5), data[5])
 
 	// Check packet count rollover.
 	dsConn.packetCount = 255
-	data, _ = dsConn.encodeControlPacket(arena)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(0), data[0])
 	assert.Equal(t, byte(255), data[1])
-	data, _ = dsConn.encodeControlPacket(arena)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(1), data[0])
 	assert.Equal(t, byte(0), data[1])
-	data, _ = dsConn.encodeControlPacket(arena)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(1), data[0])
 	assert.Equal(t, byte(1), data[1])
 	dsConn.packetCount = 65535
-	data, _ = dsConn.encodeControlPacket(arena)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(255), data[0])
 	assert.Equal(t, byte(255), data[1])
-	data, _ = dsConn.encodeControlPacket(arena)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(0), data[0])
 	assert.Equal(t, byte(0), data[1])
 
 	// Check different robot statuses.
 	dsConn.Auto = true
-	data, _ = dsConn.encodeControlPacket(arena)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(2), data[3])
 
 	dsConn.Enabled = true
-	data, _ = dsConn.encodeControlPacket(arena)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(6), data[3])
 
 	dsConn.Auto = false
-	data, _ = dsConn.encodeControlPacket(arena)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(4), data[3])
 
 	dsConn.EStop = true
-	data, _ = dsConn.encodeControlPacket(arena)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(132), data[3])
 
 	dsConn.AStop = true
-	data, _ = dsConn.encodeControlPacket(arena)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(196), data[3])
 
 	// Check different match types.
 	arena.CurrentMatch.Type = model.Practice
-	data, _ = dsConn.encodeControlPacket(arena)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(1), data[6])
 	arena.CurrentMatch.Type = model.Qualification
-	data, _ = dsConn.encodeControlPacket(arena)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(2), data[6])
 	arena.CurrentMatch.Type = model.Playoff
-	data, _ = dsConn.encodeControlPacket(arena)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(3), data[6])
 
 	// Check match numbers.
 	arena.CurrentMatch.Type = model.Practice
 	arena.CurrentMatch.TypeOrder = 42
-	data, _ = dsConn.encodeControlPacket(arena)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(0), data[7])
 	assert.Equal(t, byte(42), data[8])
 	arena.CurrentMatch.Type = model.Qualification
 	arena.CurrentMatch.TypeOrder = 258
-	data, _ = dsConn.encodeControlPacket(arena)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(1), data[7])
 	assert.Equal(t, byte(2), data[8])
 	arena.CurrentMatch.Type = model.Playoff
 	arena.CurrentMatch.TypeOrder = 13
-	data, _ = dsConn.encodeControlPacket(arena)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(0), data[7])
 	assert.Equal(t, byte(13), data[8])
 
 	// Check the countdown at different points during the match.
 	arena.MatchState = AutoPeriod
-	arena.MatchStartTime = time.Now().Add(-time.Duration(4 * time.Second))
-	data, _ = dsConn.encodeControlPacket(arena)
-	assert.Equal(t, byte(16), data[21])
+	arena.MatchStartTime = time.Now().Add(-9 * time.Second)
+	data = dsConn.encodeControlPacket(arena, "")
+	assert.Equal(t, byte(11), data[21])
 	arena.MatchState = PausePeriod
-	arena.MatchStartTime = time.Now().Add(-time.Duration(16 * time.Second))
-	data, _ = dsConn.encodeControlPacket(arena)
+	arena.MatchStartTime = time.Now().Add(-21 * time.Second)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(140), data[21])
 	arena.MatchState = TeleopPeriod
-	arena.MatchStartTime = time.Now().Add(-time.Duration(33 * time.Second))
-	data, _ = dsConn.encodeControlPacket(arena)
+	arena.MatchStartTime = time.Now().Add(-33 * time.Second)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(129), data[21])
-	arena.MatchStartTime = time.Now().Add(-time.Duration(150 * time.Second))
-	data, _ = dsConn.encodeControlPacket(arena)
-	assert.Equal(t, byte(12), data[21])
+	arena.MatchStartTime = time.Now().Add(-160 * time.Second)
+	data = dsConn.encodeControlPacket(arena, "")
+	assert.Equal(t, byte(2), data[21])
 	arena.MatchState = PostMatch
-	arena.MatchStartTime = time.Now().Add(-time.Duration(180 * time.Second))
-	data, _ = dsConn.encodeControlPacket(arena)
+	arena.MatchStartTime = time.Now().Add(-180 * time.Second)
+	data = dsConn.encodeControlPacket(arena, "")
 	assert.Equal(t, byte(0), data[21])
 }
 
@@ -142,13 +157,31 @@ func TestSendControlPacket(t *testing.T) {
 
 	tcpConn := setupFakeTcpConnection(t)
 	defer tcpConn.Close()
-	dsConn, err := newDriverStationConnection(254, "R1", tcpConn, false, false, 0)
+	dsConn, err := newDriverStationConnection(254, "R1", tcpConn, driverStationRoboRioUdpPort, false)
 	assert.Nil(t, err)
 	defer dsConn.close()
 
 	// No real way of checking this since the destination IP is remote, so settle for there being no errors.
-	err = dsConn.sendControlPacket(arena)
+	err = dsConn.sendControlPacket(arena, "")
 	assert.Nil(t, err)
+}
+
+func TestParseDsLogPacketUpdatesDsReportedStatus(t *testing.T) {
+	dsConn := &DriverStationConnection{TeamId: 254}
+
+	dsConn.parseDsLogPacket([]byte{0, 7, 22, 0, 0, 12, 128, 50, 0x30})
+	assert.True(t, dsConn.DsReportedStatusValid)
+	assert.True(t, dsConn.DsReportedAuto)
+	assert.True(t, dsConn.DsReportedTeleop)
+	assert.False(t, dsConn.DsReportedDisabled)
+	assert.True(t, dsConn.DsReportedEnabled)
+
+	dsConn.parseDsLogPacket([]byte{0, 7, 22, 0, 0, 12, 128, 50, 0x08})
+	assert.True(t, dsConn.DsReportedStatusValid)
+	assert.False(t, dsConn.DsReportedAuto)
+	assert.False(t, dsConn.DsReportedTeleop)
+	assert.True(t, dsConn.DsReportedDisabled)
+	assert.False(t, dsConn.DsReportedEnabled)
 }
 
 func TestEncodeControlPacketGameDataNewDs(t *testing.T) {
@@ -156,33 +189,28 @@ func TestEncodeControlPacketGameDataNewDs(t *testing.T) {
 
 	tcpConn := setupFakeTcpConnection(t)
 	defer tcpConn.Close()
-	dsConn, err := newDriverStationConnection(254, "R1", tcpConn, false, true, 0)
+	dsConn, err := newDriverStationConnection(254, "R1", tcpConn, 0, true)
 	assert.Nil(t, err)
 	defer dsConn.close()
 
 	// With no game data the packet is the base length and carries no trailing field.
-	arena.GameData = ""
-	data, length := dsConn.encodeControlPacket(arena)
-	assert.Equal(t, baseControlPacketBytes, length)
-	assert.Equal(t, byte(0), data[22])
+	data := dsConn.encodeControlPacket(arena, "")
+	assert.Len(t, data, 22)
 
 	// With game data it is appended as a tagged field.
-	arena.GameData = "R"
-	data, length = dsConn.encodeControlPacket(arena)
-	assert.Equal(t, baseControlPacketBytes+3, length)
+	data = dsConn.encodeControlPacket(arena, "R")
+	assert.Len(t, data, 25)
 	assert.Equal(t, byte(2), data[22]) // Length of the field plus one.
-	assert.Equal(t, byte(gameDataTag), data[23])
+	assert.Equal(t, byte(32), data[23])
 	assert.Equal(t, byte('R'), data[24])
 
-	arena.GameData = "B"
-	data, _ = dsConn.encodeControlPacket(arena)
+	data = dsConn.encodeControlPacket(arena, "B")
 	assert.Equal(t, byte('B'), data[24])
 
 	// Over-long game data is truncated rather than overflowing the packet.
-	arena.GameData = "ABCDEFGHIJKL"
-	_, length = dsConn.encodeControlPacket(arena)
-	assert.Equal(t, baseControlPacketBytes+2+maxGameDataBytes, length)
-	assert.LessOrEqual(t, length, maxControlPacketBytes)
+	data = dsConn.encodeControlPacket(arena, "ABCDEFGHIJKL")
+	assert.Len(t, data, 22+2+8)
+	assert.Equal(t, "ABCDEFGH", string(data[24:]))
 }
 
 func TestEncodeControlPacketGameDataOmittedForLegacyDs(t *testing.T) {
@@ -190,20 +218,18 @@ func TestEncodeControlPacketGameDataOmittedForLegacyDs(t *testing.T) {
 
 	tcpConn := setupFakeTcpConnection(t)
 	defer tcpConn.Close()
-	dsConn, err := newDriverStationConnection(254, "R1", tcpConn, false, false, 0)
+	dsConn, err := newDriverStationConnection(254, "R1", tcpConn, 0, false)
 	assert.Nil(t, err)
 	defer dsConn.close()
 
 	// Legacy driver stations get game data over TCP, never in the control packet.
-	arena.GameData = "R"
-	data, length := dsConn.encodeControlPacket(arena)
-	assert.Equal(t, baseControlPacketBytes, length)
-	assert.Equal(t, byte(0), data[22])
+	data := dsConn.encodeControlPacket(arena, "R")
+	assert.Len(t, data, 22)
 }
 
 func TestCheckGameDataSendsOnceOnChange(t *testing.T) {
 	tcpConn, receivedAtLeast := setupLiveTcpConnection(t)
-	dsConn, err := newDriverStationConnection(254, "R1", tcpConn, false, false, 0)
+	dsConn, err := newDriverStationConnection(254, "R1", tcpConn, 0, false)
 	assert.Nil(t, err)
 
 	// Empty game data matches the initial state, so nothing is sent.
@@ -229,7 +255,7 @@ func TestCheckGameDataSendsOnceOnChange(t *testing.T) {
 
 func TestCheckGameDataSkippedForNewDs(t *testing.T) {
 	tcpConn, receivedAtLeast := setupLiveTcpConnection(t)
-	dsConn, err := newDriverStationConnection(254, "R1", tcpConn, false, true, 0)
+	dsConn, err := newDriverStationConnection(254, "R1", tcpConn, 0, true)
 	assert.Nil(t, err)
 
 	// Newer driver stations read game data from the control packet, so the TCP path is
@@ -241,38 +267,29 @@ func TestCheckGameDataSkippedForNewDs(t *testing.T) {
 
 func TestListenForDriverStations(t *testing.T) {
 	arena := setupTestArena(t)
-
-	// Serve on an ephemeral loopback port rather than through listenForDriverStations, which binds
-	// the fixed port on the global server address: the test can then run more than once per process
-	// and never writes a global the listener goroutine is reading.
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if !assert.Nil(t, err) {
-		return
-	}
-	t.Cleanup(func() { listener.Close() })
-	go arena.serveDriverStations(listener)
-	address := listener.Addr().String()
+	serverAddress := startTestDriverStationServer(t, arena)
 
 	// Connect with an invalid initial packet.
-	tcpConn, err := net.Dial("tcp", address)
+	tcpConn, err := net.Dial("tcp", serverAddress)
 	if assert.Nil(t, err) {
 		dataSend := [5]byte{0, 3, 29, 0, 0}
 		tcpConn.Write(dataSend[:])
 		var dataReceived [100]byte
-		_, err = tcpConn.Read(dataReceived[:])
+		_, err = readTaggedTcpPacket(tcpConn, dataReceived[:])
 		assert.NotNil(t, err)
 		tcpConn.Close()
 	}
 
-	// Connect as a team not in the current match. It is turned away, as upstream does --
-	// bioarena no longer registers an unexpected team by guessing its station.
-	tcpConn, err = net.Dial("tcp", address)
+	// Connect as a team not in the current match.
+	tcpConn, err = net.Dial("tcp", serverAddress)
 	if assert.Nil(t, err) {
 		dataSend := [5]byte{0, 3, 24, 5, 223}
 		tcpConn.Write(dataSend[:])
 		var dataReceived [5]byte
-		_, err = tcpConn.Read(dataReceived[:])
-		assert.NotNil(t, err)
+		count, err := readTaggedTcpPacket(tcpConn, dataReceived[:])
+		assert.Nil(t, err)
+		assert.Equal(t, count, 5)
+		assert.Equal(t, [5]byte{0, 3, 25, 0, 2}, dataReceived)
 		tcpConn.Close()
 	}
 
@@ -280,29 +297,46 @@ func TestListenForDriverStations(t *testing.T) {
 	arena.assignTeam(1503, "B2")
 
 	// Connect as a team in the current match with a fragmented initial packet.
-	tcpConn, err = net.Dial("tcp", address)
+	tcpConn, err = net.Dial("tcp", serverAddress)
 	if assert.Nil(t, err) {
+		defer tcpConn.Close()
 		dataSend := [5]byte{0, 3, 24, 5, 223}
 		tcpConn.Write(dataSend[:1])
 		tcpConn.Write(dataSend[1:5])
 		var dataReceived [5]byte
-		_, err := tcpConn.Read(dataReceived[:])
+		count, err := readTaggedTcpPacket(tcpConn, dataReceived[:])
 		assert.Nil(t, err)
-		tcpConn.Close()
+		assert.Equal(t, count, 5)
 	}
 
-	tcpConn, err = net.Dial("tcp", address)
+	// Set event name
+	arena.EventSettings.TbaEventCode = "2026CC"
+	tcpConn, err = net.Dial("tcp", serverAddress)
+	if assert.Nil(t, err) {
+		defer tcpConn.Close()
+		dataSend := [5]byte{0, 3, 24, 5, 223}
+		tcpConn.Write(dataSend[:])
+		var dataReceived [100]byte
+		_, err := readTaggedTcpPacket(tcpConn, dataReceived[:])
+		assert.Nil(t, err)
+		// Read event name
+		count, err := readTaggedTcpPacket(tcpConn, dataReceived[:])
+		assert.Nil(t, err)
+		assert.Equal(t, count, 6)
+		assert.Equal(t, []byte{0, 4, 20, 2, 67, 67}, dataReceived[:6])
+	}
+
+	tcpConn, err = net.Dial("tcp", serverAddress)
 	if assert.Nil(t, err) {
 		defer tcpConn.Close()
 		dataSend := [5]byte{0, 3, 24, 5, 223}
 		tcpConn.Write(dataSend[:])
 		var dataReceived [5]byte
-		_, err = tcpConn.Read(dataReceived[:])
+		_, err = readTaggedTcpPacket(tcpConn, dataReceived[:])
 		assert.Nil(t, err)
 		assert.Equal(t, [5]byte{0, 3, 25, 4, 0}, dataReceived)
 
-		time.Sleep(time.Millisecond * 10)
-		dsConn := arena.AllianceStations["B2"].DsConn()
+		dsConn := waitForDriverStationConnection(t, arena, "B2")
 		if assert.NotNil(t, dsConn) {
 			assert.Equal(t, 1503, dsConn.TeamId)
 			assert.Equal(t, "B2", dsConn.AllianceStation)
@@ -310,7 +344,31 @@ func TestListenForDriverStations(t *testing.T) {
 			// Check that an unknown packet type gets ignored and a status packet gets decoded.
 			dataSend = [5]byte{0, 3, 37, 0, 0}
 			tcpConn.Write(dataSend[:])
-			time.Sleep(time.Millisecond * 10)
+		}
+	}
+}
+
+func TestListenForDriverStations_NetworkSecurityIgnoresNonFieldIp(t *testing.T) {
+	arena := setupTestArena(t)
+	arena.EventSettings.NetworkSecurityEnabled = true
+	arena.assignTeam(1503, "B2")
+	serverAddress := startTestDriverStationServer(t, arena)
+
+	tcpConn, err := net.Dial("tcp", serverAddress)
+	if assert.Nil(t, err) {
+		defer tcpConn.Close()
+
+		dataSend := [5]byte{0, 3, 24, 5, 223}
+		tcpConn.Write(dataSend[:])
+
+		var dataReceived [5]byte
+		_, err = readTaggedTcpPacket(tcpConn, dataReceived[:])
+		assert.Nil(t, err)
+		assert.Equal(t, [5]byte{0, 3, 25, 4, 0}, dataReceived)
+
+		dsConn := waitForDriverStationConnection(t, arena, "B2")
+		if assert.NotNil(t, dsConn) {
+			assert.Equal(t, "", dsConn.WrongStation)
 		}
 	}
 }
@@ -320,80 +378,38 @@ func TestNewDriverStationConnection_UdpPortSelection(t *testing.T) {
 	defer tcpConn.Close()
 
 	// Test with default settings (FMS port).
-	dsConn, err := newDriverStationConnection(254, "R1", tcpConn, false, false, 0)
+	dsConn, err := newDriverStationConnection(254, "R1", tcpConn, driverStationRoboRioUdpPort, false)
 	assert.Nil(t, err)
 	defer dsConn.close()
-	assert.Contains(t, dsConn.udpConn.RemoteAddr().String(), fmt.Sprintf(":%d", driverStationUdpSendPort))
+	assert.Contains(t, dsConn.udpAddrPort.String(), fmt.Sprintf(":%d", driverStationRoboRioUdpPort))
 
 	tcpConnLite := setupFakeTcpConnection(t)
 	defer tcpConnLite.Close()
 
 	// Test with FMS Lite port enabled.
-	dsConnLite, err := newDriverStationConnection(254, "R1", tcpConnLite, true, false, 0)
+	dsConnLite, err := newDriverStationConnection(254, "R1", tcpConnLite, driverStationRoboRioUdpPortLite, false)
 	assert.Nil(t, err)
 	defer dsConnLite.close()
-	assert.Contains(t, dsConnLite.udpConn.RemoteAddr().String(), fmt.Sprintf(":%d", driverStationUdpSendPortLite))
-
-	tcpConnNew := setupFakeTcpConnection(t)
-	defer tcpConnNew.Close()
-
-	// A port nominated by a newer driver station wins over the Lite setting.
-	dsConnNew, err := newDriverStationConnection(254, "R1", tcpConnNew, true, true, 1234)
-	assert.Nil(t, err)
-	defer dsConnNew.close()
-	assert.Contains(t, dsConnNew.udpConn.RemoteAddr().String(), ":1234")
-	assert.True(t, dsConnNew.newDs)
+	assert.Contains(t, dsConnLite.udpAddrPort.String(), fmt.Sprintf(":%d", driverStationRoboRioUdpPortLite))
 }
 
-func TestParseInitialPacketLegacyDs(t *testing.T) {
-	// Tag 24, team number 254 big-endian across bytes 3-4.
-	packet := []byte{0, 3, 24, 0, 254}
-	teamId, newDs, udpSendPort, err := parseInitialPacket(packet)
-	assert.Nil(t, err)
-	assert.Equal(t, 254, teamId)
-	assert.False(t, newDs)
-	assert.Equal(t, 0, udpSendPort)
-
-	// Team numbers above 255 span both bytes.
-	packet = []byte{0, 3, 24, 3, 73} // 3<<8 + 73 = 841
-	teamId, _, _, err = parseInitialPacket(packet)
-	assert.Nil(t, err)
-	assert.Equal(t, 841, teamId)
-}
-
-func TestParseInitialPacketNewDs(t *testing.T) {
-	// Tag 30, UDP port 1121 in bytes 3-4, flags byte, then ASCII "841".
-	packet := []byte{0, 8, 30, 0x04, 0x61, 0, 3, '8', '4', '1'}
-	teamId, newDs, udpSendPort, err := parseInitialPacket(packet)
-	assert.Nil(t, err)
-	assert.Equal(t, 841, teamId)
-	assert.True(t, newDs)
-	assert.Equal(t, 1121, udpSendPort)
-
-	// A four-digit team number, to confirm the length byte is honoured.
-	packet = []byte{0, 9, 30, 0x04, 0x61, 0, 4, '9', '9', '9', '4'}
-	teamId, _, _, err = parseInitialPacket(packet)
-	assert.Nil(t, err)
-	assert.Equal(t, 9994, teamId)
-}
-
-func TestParseInitialPacketRejectsMalformed(t *testing.T) {
-	cases := []struct {
-		name   string
-		packet []byte
-	}{
-		{"unknown tag", []byte{0, 3, 99, 0, 254}},
-		{"legacy too short", []byte{0, 3, 24, 0}},
-		{"new ds too short", []byte{0, 5, 30, 0, 0, 0}},
-		{"team number length overruns packet", []byte{0, 8, 30, 0x04, 0x61, 0, 9, '8', '4', '1'}},
-		{"team number not numeric", []byte{0, 8, 30, 0x04, 0x61, 0, 3, 'a', 'b', 'c'}},
-		{"empty", []byte{}},
+func TestNewDriverStationConnection_Ipv6Address(t *testing.T) {
+	clientConn, serverConn := net.Pipe()
+	defer serverConn.Close()
+	tcpConn := fakeRemoteAddrConn{
+		Conn: clientConn,
+		remoteAddr: &net.TCPAddr{
+			IP:   net.ParseIP("::1"),
+			Port: 1750,
+		},
 	}
+	defer tcpConn.Close()
 
-	for _, c := range cases {
-		_, _, _, err := parseInitialPacket(c.packet)
-		assert.NotNil(t, err, "expected rejection for %s", c.name)
-	}
+	dsConn, err := newDriverStationConnection(254, "R1", tcpConn, driverStationRoboRioUdpPort, false)
+	assert.Nil(t, err)
+	defer dsConn.close()
+	assert.Equal(t, "::1", dsConn.udpAddrPort.Addr().String())
+	assert.Equal(t, uint16(driverStationRoboRioUdpPort), dsConn.udpAddrPort.Port())
 }
 
 // setupLiveTcpConnection returns a client connection whose peer stays open and drains
@@ -459,10 +475,142 @@ func setupLiveTcpConnection(t *testing.T) (net.Conn, func(want int) []byte) {
 
 func setupFakeTcpConnection(t *testing.T) net.Conn {
 	// Set up a fake TCP endpoint and connection to it.
-	l, err := net.Listen("tcp", ":9999")
+	l, err := net.Listen("tcp", "127.0.0.1:0")
 	assert.Nil(t, err)
 	defer l.Close()
-	tcpConn, err := net.Dial("tcp", "127.0.0.1:9999")
+	tcpConn, err := net.Dial("tcp", l.Addr().String())
 	assert.Nil(t, err)
 	return tcpConn
+}
+
+type fakeRemoteAddrConn struct {
+	net.Conn
+	remoteAddr net.Addr
+}
+
+func (conn fakeRemoteAddrConn) RemoteAddr() net.Addr {
+	return conn.remoteAddr
+}
+
+func startTestDriverStationServer(t *testing.T, arena *Arena) string {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	assert.Nil(t, err)
+	t.Cleanup(
+		func() {
+			listener.Close()
+		},
+	)
+
+	go arena.serveDriverStations(listener)
+	return listener.Addr().String()
+}
+
+func waitForDriverStationConnection(t *testing.T, arena *Arena, station string) *DriverStationConnection {
+	t.Helper()
+
+	var dsConn *DriverStationConnection
+	if !assert.Eventually(
+		t,
+		func() bool {
+			dsConn = arena.AllianceStations[station].DsConn()
+			return dsConn != nil
+		},
+		time.Second,
+		10*time.Millisecond,
+	) {
+		return nil
+	}
+
+	return dsConn
+}
+
+type fakeListener struct {
+	connChan chan net.Conn
+	closed   chan struct{}
+}
+
+func (l *fakeListener) Accept() (net.Conn, error) {
+	select {
+	case conn := <-l.connChan:
+		return conn, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *fakeListener) Close() error {
+	close(l.closed)
+	return nil
+}
+
+func (l *fakeListener) Addr() net.Addr {
+	return &net.TCPAddr{IP: net.ParseIP("10.0.100.5"), Port: 1750}
+}
+
+func TestListenForDriverStations_TeamMismatchAndMoveToStation(t *testing.T) {
+	arena := setupTestArena(t)
+	arena.EventSettings.NetworkSecurityEnabled = true
+	arena.assignTeam(2073, "R1")
+	arena.assignTeam(1503, "B2")
+
+	listener := &fakeListener{
+		connChan: make(chan net.Conn, 2),
+		closed:   make(chan struct{}),
+	}
+	t.Cleanup(func() {
+		listener.Close()
+	})
+	go arena.serveDriverStations(listener)
+
+	// 1. Connect from R1's IP (10.20.73.5) with a team not in the match (team 254).
+	clientConn1, serverConn1 := net.Pipe()
+	defer clientConn1.Close()
+	listener.connChan <- fakeRemoteAddrConn{
+		Conn:       serverConn1,
+		remoteAddr: &net.TCPAddr{IP: net.ParseIP("10.20.73.5"), Port: 50000},
+	}
+
+	dataSend := [5]byte{0, 3, 24, 0, 254}
+	_, err := clientConn1.Write(dataSend[:])
+	assert.Nil(t, err)
+
+	var dataReceived [5]byte
+	_, err = readTaggedTcpPacket(clientConn1, dataReceived[:])
+	assert.Nil(t, err)
+	assert.Equal(t, [5]byte{0, 3, 25, 0, 2}, dataReceived)
+	assert.True(t, arena.AllianceStations["R1"].TeamMismatch)
+
+	// 2. Connect from R1's IP (10.20.73.5) with team 1503 (assigned to B2).
+	clientConn2, serverConn2 := net.Pipe()
+	defer clientConn2.Close()
+	listener.connChan <- fakeRemoteAddrConn{
+		Conn:       serverConn2,
+		remoteAddr: &net.TCPAddr{IP: net.ParseIP("10.20.73.5"), Port: 50001},
+	}
+
+	dataSend = [5]byte{0, 3, 24, 5, 223}
+	_, err = clientConn2.Write(dataSend[:])
+	assert.Nil(t, err)
+
+	_, err = readTaggedTcpPacket(clientConn2, dataReceived[:])
+	assert.Nil(t, err)
+	assert.Equal(t, [5]byte{0, 3, 25, 4, 1}, dataReceived)
+
+	dsConn := waitForDriverStationConnection(t, arena, "B2")
+	if assert.NotNil(t, dsConn) {
+		assert.Equal(t, "R1", dsConn.WrongStation)
+		assert.Equal(t, "B2", arena.AllianceStations["R1"].MoveToStation)
+		assert.False(t, arena.AllianceStations["R1"].TeamMismatch)
+	}
+
+	// 3. Reassigning B2 clears MoveToStation on R1 immediately.
+	assert.Nil(t, arena.assignTeam(0, "B2"))
+	assert.Equal(t, "", arena.AllianceStations["R1"].MoveToStation)
+
+	// 4. Non-field IP fallback resolves only when a single station has Ethernet without a local DS.
+	nonFieldAddr := &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 50002}
+	arena.AllianceStations["R1"].Ethernet = true
+	assert.Equal(t, "R1", arena.resolveMismatchStation(nonFieldAddr))
+	arena.AllianceStations["B2"].Ethernet = true
+	assert.Equal(t, "", arena.resolveMismatchStation(nonFieldAddr))
 }

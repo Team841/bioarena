@@ -113,6 +113,47 @@ const handleHubScore = function (data) {
   }
 };
 
+// "B2" -> "BLUE 2".
+const audienceStationLabel = function (station) {
+  if (!station || station.length < 2) return station || "";
+  return (station[0] === "R" ? "RED " : "BLUE ") + station.slice(1);
+};
+
+// The words for one driver station alert, addressed to the drivers standing at the station.
+const stationAlertText = function (alert) {
+  const here = audienceStationLabel(alert.Station);
+  if (alert.Kind === "TeamMismatch") {
+    return here + ": THIS TEAM IS NOT IN THE MATCH";
+  }
+  if (alert.Kind === "MoveToStation") {
+    const there = audienceStationLabel(alert.Target);
+    if (alert.TeamId) {
+      return "TEAM " + alert.TeamId + ": MOVE FROM " + here + " TO " + there;
+    }
+    return here + ": THIS DRIVER STATION BELONGS AT " + there;
+  }
+  return "";
+};
+
+// handleStationAlerts shows one line per alert along the bottom of the screen, over whichever
+// screen is up, and hides the strip when there are none.
+const handleStationAlerts = function (data) {
+  const strip = document.getElementById("stationAlerts");
+  if (!strip) return;
+  const alerts = (data && data.Alerts) || [];
+  strip.replaceChildren();
+  for (const alert of alerts) {
+    const text = stationAlertText(alert);
+    if (!text) continue;
+    const line = document.createElement("div");
+    line.className = "ad-alert";
+    line.dataset.alliance = alert.Station && alert.Station[0] === "B" ? "blue" : "red";
+    line.textContent = text;
+    strip.appendChild(line);
+  }
+  strip.hidden = strip.childElementCount === 0;
+};
+
 // setFieldConnected shows or hides the banner saying this screen has stopped being told
 // anything. Everything else is left exactly as it was: it was true when the field last
 // said so, and is still the most useful thing on the screen -- it just is not live.
@@ -143,6 +184,9 @@ $(function () {
     hubScore: function (event) {
       handleHubScore(event.data);
     },
+    stationAlerts: function (event) {
+      handleStationAlerts(event.data);
+    },
   });
 });
 
@@ -150,5 +194,6 @@ $(function () {
 if (typeof module !== "undefined") {
   module.exports = {
     handleMatchTime, handleMatchLoad, handleHubScore, showScreen, setFieldConnected,
+    handleStationAlerts,
   };
 }
