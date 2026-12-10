@@ -3,10 +3,10 @@ package web
 import (
 	"testing"
 
-	"github.com/team841/bioarena/model"
-	"github.com/team841/bioarena/websocket"
 	gorillawebsocket "github.com/gorilla/websocket"
 	"github.com/stretchr/testify/assert"
+	"github.com/team841/bioarena/model"
+	"github.com/team841/bioarena/websocket"
 )
 
 // Match Play registers the WPA key alongside the team number, so a match can be set up

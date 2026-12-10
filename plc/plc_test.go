@@ -5,9 +5,9 @@
 package plc
 
 import (
-	"github.com/team841/bioarena/websocket"
 	"github.com/goburrow/modbus"
 	"github.com/stretchr/testify/assert"
+	"github.com/team841/bioarena/websocket"
 	"testing"
 )
 

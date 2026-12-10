@@ -108,5 +108,3 @@ func (plc *FakePlc) GetRegisterNames() []string {
 func (plc *FakePlc) GetCoilNames() []string {
 	return []string{}
 }
-
-

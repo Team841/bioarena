@@ -8,8 +8,8 @@ package web
 
 import (
 	"fmt"
-	"github.com/team841/bioarena/model"
 	"github.com/google/uuid"
+	"github.com/team841/bioarena/model"
 	"net/http"
 	"net/url"
 	"time"

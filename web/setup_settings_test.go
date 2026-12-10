@@ -6,8 +6,8 @@ package web
 
 import (
 	"bytes"
-	"github.com/team841/bioarena/model"
 	"github.com/stretchr/testify/assert"
+	"github.com/team841/bioarena/model"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -268,4 +268,3 @@ func (web *Web) postFileHttpResponse(path string, paramName string, file *bytes.
 	web.newHandler().ServeHTTP(recorder, req)
 	return recorder
 }
-

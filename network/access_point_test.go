@@ -6,8 +6,8 @@ package network
 
 import (
 	"encoding/json"
-	"github.com/team841/bioarena/model"
 	"github.com/stretchr/testify/assert"
+	"github.com/team841/bioarena/model"
 	"net/http"
 	"net/http/httptest"
 	"testing"

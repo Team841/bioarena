@@ -5,8 +5,8 @@
 package model
 
 import (
-	"github.com/team841/bioarena/game"
 	"github.com/stretchr/testify/assert"
+	"github.com/team841/bioarena/game"
 	"testing"
 	"time"
 )

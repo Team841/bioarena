@@ -8,8 +8,8 @@ package plc
 
 import (
 	"fmt"
-	"github.com/team841/bioarena/websocket"
 	"github.com/goburrow/modbus"
+	"github.com/team841/bioarena/websocket"
 	"log"
 	"strings"
 	"time"

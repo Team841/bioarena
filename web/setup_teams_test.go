@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/team841/bioarena/model"
 	"github.com/stretchr/testify/assert"
+	"github.com/team841/bioarena/model"
 )
 
 func TestTeamGetHandlerSuccess(t *testing.T) {
